@@ -68,3 +68,16 @@ app/vectorized/*
 !app/no-bg/.gitkeep
 !app/compressed/.gitkeep
 !app/vectorized/.gitkeep
+
+# ==========================
+# Web app (frontend + dados locais)
+# ==========================
+data/
+web/node_modules/
+web/dist/
+.pytest_cache/
+.ruff_cache/
+
+# Avatares
+app/avatars/*
+!app/avatars/.gitkeep

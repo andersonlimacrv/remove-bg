@@ -1,12 +1,16 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
 name = "remove-bg"
-version = "0.1.0"
-description = "Automatically remove image backgrounds using Python"
+version = "0.2.0"
+description = "CLI e app web local para remover fundo, comprimir, formatar avatar e vetorizar imagens"
 authors = [
   { name = "andersonlimacrv", email = "andersonlimacrv@gmail.com" }
 ]
 readme = "README.md"
-requires-python = "^3.12"
+requires-python = ">=3.12"
 
 dependencies = [
   "rembg>=2.0.69,<3.0.0",
@@ -17,6 +21,9 @@ dependencies = [
   "scipy>=1.12.0",
   "svgwrite>=1.4.3",
   "numpy>=1.26.0",
+  "fastapi>=0.115.0",
+  "uvicorn>=0.30.0",
+  "python-multipart>=0.0.9",
 ]
 
 [project.scripts]
@@ -25,10 +32,30 @@ cmpss = "app.main:main_compress"
 anlz-cmpss = "app.main:main_analyze"
 fmt-avt = "app.main:main_format_avatar"
 img2svg = "app.main:main_vectorize"
+remove-bg = "app.cli:main"
 
-[tool.poetry]
-packages = [{ include = "app" }]
+[dependency-groups]
+dev = [
+  "pytest>=8.0",
+  "httpx>=0.27",
+  "ruff>=0.6",
+]
 
-[build-system]
-requires = ["poetry-core>=2.0.0,<3.0.0"]
-build-backend = "poetry.core.masonry.api"
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+exclude = [
+  "app/images",
+  "app/originals",
+  "app/no-bg",
+  "app/compressed",
+  "app/vectorized",
+  "app/__pycache__",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

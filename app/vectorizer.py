@@ -13,13 +13,22 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
-import subprocess
 import tempfile
 from pathlib import Path
-from typing import Literal
+from typing import Callable, Literal
 
 from PIL import Image
+
+LogFn = Callable[[str], None]
+LOG_SINK: LogFn | None = None
+
+
+def _log(message: str) -> None:
+    if LOG_SINK is not None:
+        try:
+            LOG_SINK(message)
+        except Exception:
+            pass
 
 # ---------------------------------------------------------------------------
 # Presets de qualidade — vtracer
@@ -91,7 +100,6 @@ def _strip_chroma_key(svg_path: Path, chroma_hex: str = _CHROMA_KEY_HEX) -> int:
         re.IGNORECASE | re.DOTALL,
     )
     # Também cobre rgb sem espaços: rgb(255,0,255)
-    orig_len = len(content)
     new_content, n1 = pat_hex.subn("", content)
     new_content, n2 = pat_rgb.subn("", new_content)
     removed = n1 + n2
@@ -126,7 +134,6 @@ def _prepare_tmp_image(
     had_transparency = _detect_has_transparency(img)
 
     # Decide modo
-    use_chroma = preserve_transparency and had_transparency and chroma_key is not None
     # chroma_key padrão = magenta quando preserve_transparency
     if preserve_transparency and had_transparency and chroma_key is None:
         chroma_key = _CHROMA_KEY_RGB
@@ -271,6 +278,7 @@ def vectorize_outline(
     upscale: int = 1,
     preserve_transparency: bool = True,
     alpha_threshold: int = 15,
+    on_step: Callable[[str], None] | None = None,
 ) -> dict:
     """
     Vetoriza via vtracer (outline). Prioridade excelente qualidade.
@@ -279,6 +287,14 @@ def vectorize_outline(
 
     Retorna dict com metrics + svg_content (str).
     """
+    def _step(name: str) -> None:
+        if on_step:
+            try:
+                on_step(name)
+            except Exception:
+                pass
+
+    _step("Preparando imagem")
     try:
         import vtracer  # type: ignore
     except ImportError as e:
@@ -304,7 +320,7 @@ def vectorize_outline(
             if had and _is_single_color_transparent(input_path, alpha_threshold):
                 single_color = True
                 dominant_hex = _dominant_color_hex(input_path, alpha_threshold)
-                print(f"🎯 Single-color transparente detectado → binary + recolor {dominant_hex} (sem franja, fundo 100% transparente)")
+                _log(f"🎯 Single-color transparente detectado → binary + recolor {dominant_hex} (sem franja, fundo 100% transparente)")
         except Exception:
             single_color = False
 
@@ -331,24 +347,43 @@ def vectorize_outline(
             alpha_threshold=alpha_threshold,
             chroma_key=_CHROMA_KEY_RGB if preserve_transparency else None,
         )
+    _step("Vetorizando (vtracer)")
     try:
-        # vtracer API: convert_image_to_svg_py(input, output, colormode, hierarchical, mode, ...)
-        # A assinatura completa tem muitos kwargs; passamos todos explicitamente
-        vtracer.convert_image_to_svg_py(
-            str(tmp),
-            str(output_path),
-            colormode=colormode,
-            hierarchical=hierarchical,
-            mode=mode,
-            filter_speckle=fs,
-            color_precision=cp,
-            layer_difference=16,
-            corner_threshold=ct,
-            length_threshold=lt,
-            max_iterations=10,
-            splice_threshold=st,
-            path_precision=pp,
-        )
+        if hasattr(vtracer, "convert_file") and hasattr(vtracer, "Config"):
+            # vtracer >= 1.0 (API nova: Config + convert_file)
+            clustering = "binary" if colormode == "binary" else "color-cluster"
+            config = vtracer.Config(
+                clustering=clustering,
+                hierarchical=hierarchical,
+                mode=mode,
+                filter_speckle=fs,
+                color_precision=cp,
+                layer_difference=16,
+                corner_threshold=ct,
+                length_threshold=lt,
+                max_iterations=10,
+                splice_threshold=st,
+                path_precision=pp,
+            )
+            vtracer.convert_file(str(tmp), str(output_path), config)
+        else:
+            # vtracer 0.6.x (API antiga)
+            vtracer.convert_image_to_svg_py(  # type: ignore[attr-defined]
+                str(tmp),
+                str(output_path),
+                colormode=colormode,
+                hierarchical=hierarchical,
+                mode=mode,
+                filter_speckle=fs,
+                color_precision=cp,
+                layer_difference=16,
+                corner_threshold=ct,
+                length_threshold=lt,
+                max_iterations=10,
+                splice_threshold=st,
+                path_precision=pp,
+            )
+        _step("Finalizando SVG")
         # vtracer já escreveu output_path
         # pós-otimização leve (se necessário)
         content = output_path.read_text(encoding="utf-8", errors="ignore")
@@ -367,15 +402,15 @@ def vectorize_outline(
                 new_txt, n3 = _re.subn(r'fill="black"', f'fill="{dominant_hex}"', new_txt, flags=_re.IGNORECASE)
                 if n + n2 + n3 > 0:
                     output_path.write_text(new_txt, encoding="utf-8")
-                    print(f"🎨 Recolor: {n+n2+n3} path(s) #000000 → {dominant_hex} (cor original preservada)")
+                    _log(f"🎨 Recolor: {n+n2+n3} path(s) #000000 → {dominant_hex} (cor original preservada)")
             except Exception as e:
-                print(f"⚠️ Falha recolor: {e}")
+                _log(f"⚠️ Falha recolor: {e}")
 
         # Se tinha transparência e usamos chroma-key (modo multi-cor), remove fundo magenta para deixar transparente real
         if had_transparency and preserve_transparency and not single_color:
             removed = _strip_chroma_key(output_path, _CHROMA_KEY_HEX)
             if removed:
-                print(f"🧹 Chroma-key removido: {removed} path(s) magenta → fundo transparente preservado")
+                _log(f"🧹 Chroma-key removido: {removed} path(s) magenta → fundo transparente preservado")
             else:
                 # fallback: tenta remover branco caso vtracer tenha quantizado chroma para branco
                 # (não deve acontecer com color_precision=8, mas garante)
@@ -395,7 +430,7 @@ def vectorize_outline(
                         new_txt, n = pat_white.subn("", txt, count=1)
                         if n:
                             output_path.write_text(new_txt, encoding="utf-8")
-                            print(f"🧹 Fallback branco removido: fundo branco → transparente")
+                            _log("🧹 Fallback branco removido: fundo branco → transparente")
                 except Exception:
                     pass
 
@@ -425,8 +460,27 @@ def vectorize_raw_bytes(
 ) -> str:
     """Helper para converter bytes direto para SVG string (sem arquivo)."""
     import vtracer
+
     p = PRESETS[preset]
-    return vtracer.convert_raw_image_to_svg(
+    if hasattr(vtracer, "convert_bytes") and hasattr(vtracer, "Config"):
+        config = vtracer.Config(
+            clustering="binary" if colormode == "binary" else "color-cluster",
+            hierarchical="stacked",
+            mode="spline",
+            filter_speckle=p["filter_speckle"],
+            color_precision=p["color_precision"],
+            layer_difference=16,
+            corner_threshold=p["corner_threshold"],
+            length_threshold=p["length_threshold"],
+            max_iterations=10,
+            splice_threshold=p["splice_threshold"],
+            path_precision=p["path_precision"],
+        )
+        result = vtracer.convert_bytes(image_bytes, config=config, format=img_format)
+        if isinstance(result, bytes):
+            return result.decode("utf-8", errors="ignore")
+        return result
+    return vtracer.convert_raw_image_to_svg(  # type: ignore[attr-defined]
         image_bytes,
         img_format=img_format,
         colormode=colormode,
@@ -456,6 +510,7 @@ def vectorize_centerline(
     stroke_color: str = "#000000",
     simplify_tolerance: float = 1.0,
     min_path_length: int = 10,
+    on_step: Callable[[str], None] | None = None,
 ) -> dict:
     """
     Vetoriza via esqueleto (centerline) — ideal para animação lápis.
@@ -470,13 +525,21 @@ def vectorize_centerline(
     """
     try:
         import numpy as np
-        from skimage import io as skio, color as skcolor, filters as skfilters, morphology as skmorph, measure as skmeasure
+        from skimage import filters as skfilters, morphology as skmorph, measure as skmeasure
         import svgwrite  # type: ignore
     except ImportError as e:
         # fallback para outline binary
-        print(f"⚠️  Deps centerline ausentes ({e}), usando fallback outline binary")
+        _log(f"⚠️  Deps centerline ausentes ({e}), usando fallback outline binary")
         return vectorize_outline(input_path, output_path, colormode="binary", preset="excellent")
 
+    def _step(name: str) -> None:
+        if on_step:
+            try:
+                on_step(name)
+            except Exception:
+                pass
+
+    _step("Preparando imagem")
     # 1. Load + grayscale
     img = Image.open(input_path).convert("RGB")
     w, h = img.size
@@ -501,6 +564,7 @@ def vectorize_centerline(
     else:
         thr = threshold
 
+    _step("Binarizando")
     binary = gray < thr  # True onde é letra (escura)
     if invert:
         binary = ~binary
@@ -526,6 +590,7 @@ def vectorize_centerline(
         except Exception:
             pass
 
+    _step("Esqueletonizando")
     # 3. Skeletonize
     try:
         skeleton = skmorph.skeletonize(binary)
@@ -535,7 +600,6 @@ def vectorize_centerline(
     # 4. Extrair paths via walking no esqueleto
     # Abordagem: encontrar componentes conectados, extrair contornos ordenados
     # Usamos skeleton como base para traçar linhas centrais
-    from collections import deque
 
     # Label components para processar cada letra isolada
     labeled = skmeasure.label(skeleton, connectivity=2)
@@ -585,7 +649,6 @@ def vectorize_centerline(
                         break
             assert start is not None
             # BFS/DFS walk
-            stack = [start]
             poly: list[tuple[float, float]] = []
             prev = None
             cur = start
@@ -706,6 +769,7 @@ def vectorize_centerline(
         except Exception:
             pass
 
+    _step("Gerando SVG")
     # 5. Escreve SVG
     dwg = svgwrite.Drawing(str(output_path), size=(f"{w}px", f"{h}px"), viewBox=f"0 0 {w} {h}")
     # fundo branco opcional para visualização
@@ -733,12 +797,6 @@ def vectorize_centerline(
         path.update({"pathLength": "1", "style": "stroke-dasharray:1; stroke-dashoffset:1"})
         dwg.add(path)
 
-    # Metadados para animação: adiciona <style> para demo
-    style_content = """
-    @keyframes draw { to { stroke-dashoffset: 0; } }
-    path { animation: draw 1.2s ease-in-out forwards; }
-    """
-    # svgwrite não tem helper direto para style, injetamos raw
     dwg.save()
     # Injeta style após <svg> se quiser animação automática (opcional)
     # Mantemos SVG minimalista para edição; animação pode ser adicionada via CSS externo
@@ -774,6 +832,6 @@ def vectorize_image(
     else:
         # outline kwargs mapeiam para vtracer
         # filtra kwargs inválidos para outline
-        allowed = {"colormode", "hierarchical", "mode", "preset", "filter_speckle", "color_precision", "corner_threshold", "length_threshold", "splice_threshold", "path_precision", "upscale", "preserve_transparency", "alpha_threshold"}
+        allowed = {"colormode", "hierarchical", "mode", "preset", "filter_speckle", "color_precision", "corner_threshold", "length_threshold", "splice_threshold", "path_precision", "upscale", "preserve_transparency", "alpha_threshold", "on_step"}
         fk = {k: v for k, v in kwargs.items() if k in allowed}
         return vectorize_outline(input_path, output_path, **fk)

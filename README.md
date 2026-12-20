@@ -1,405 +1,587 @@
 # remove-bg 🔥
 
-A lightweight, developer-first CLI to remove backgrounds and optimize images with zero friction.
-Process batches, auto-select strategies, compress intelligently, vectorize to SVG — all locally, fast, and free.
-
 <p align="center">
   <img src="logo.png" alt="remove-bg before/after logo" width="300" style="border-radius: 8px;">
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/version-0.2.0-blue" alt="Versão 0.2.0">
   <img src="https://img.shields.io/badge/Python-3.12+-blue?logo=python&logoColor=white" alt="Python">
-  <img src="https://img.shields.io/badge/Poetry-Package%20Manager-blueviolet?logo=poetry&logoColor=white" alt="Poetry">
+  <img src="https://img.shields.io/badge/uv-package%20manager-blueviolet" alt="uv">
+  <img src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white" alt="FastAPI">
+  <img src="https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=white" alt="React">
+  <img src="https://img.shields.io/badge/Tailwind%20CSS-v4-38bdf8?logo=tailwindcss&logoColor=white" alt="Tailwind CSS v4">
+  <img src="https://img.shields.io/badge/shadcn%2Fui-TweakCN-black" alt="shadcn/ui + TweakCN">
   <img src="https://img.shields.io/badge/License-MIT-green" alt="License">
 </p>
 
----
+Aplicação **local** para remover fundo, comprimir, formatar avatares e vetorizar imagens
+para SVG. Tem duas portas de entrada que compartilham o mesmo núcleo em Python:
 
-## 📑 Table of Contents
+- **CLI** (`rmbg`, `cmpss`, `anlz-cmpss`, `fmt-avt`, `img2svg`) — o fluxo por scripts de
+  sempre, operando sobre `app/images/`.
+- **Interface web local** (`remove-bg serve`) — upload por arrastar-e-soltar, formulários
+  para cada ferramenta, **jobs em processos paralelos** com progresso em tempo real
+  (estilo rastreio de pedido), pausar/retomar/cancelar/forçar cancelamento/repetir falhas,
+  galeria de resultados por data e temas do **TweakCN**.
 
-- [✨ Features](#-features)
-- [📁 Project Structure](#-project-structure)
-- [🚀 How It Works](#-how-it-works)
-- [🧰 Requirements](#-requirements)
-- [📦 Installation](#-installation)
-- [▶️ Usage](#️-usage)
-- [🔠 Image to SVG (Vectorization)](#-image-to-svg-vectorization)
-- [🗜️ Image Compression](#️-image-compression)
-- [🧪 Supported Formats](#-supported-formats)
-- [🛠️ Tech Stack](#️-tech-stack)
-- [📄 License](#-license)
+Tudo roda na sua máquina: SQLite local em `data/remove_bg.db`, arquivos organizados em
+`app/`, servidor em `127.0.0.1` sem autenticação.
 
 ---
 
-## ✨ Features
+## ✨ Recursos
 
-- 🧠 **Automatic strategy selection** (default)
-- 🤖 AI-based background removal (rembg)
-- 🎨 Fast color-based removal for solid backgrounds
-- 📂 Automatic folder organization by date
-- 🧼 Input folder is cleaned after processing
-- 🖥️ Verbose and friendly terminal output with emojis
-- 📦 Managed with Poetry
-- 🔠 **Image to SVG vectorization** — high-quality `outline` (vtracer) and handwriting `centerline` (skeleton)
-- 🎯 **Excellent preset by default** — curved splines, 8-decimal precision, zero config
+### Interface web
+- **Estúdio**: inbox com upload múltiplo (drag & drop + progresso), miniaturas, seleção
+  por arquivo (ou todos), análise de compressão sem efeitos colaterais, formulários para
+  as 4 ferramentas e opção “manter cópia na inbox”.
+- **Atividade (tracker de jobs)**: card principal com status, percentual, ETA, cronômetro
+  ao vivo, **stepper de etapas**, contadores (total/entregues/falhas/cancelados), pistas
+  por arquivo com miniaturas, etapas individuais, métricas e download; **registro em tempo
+  real**; recibo final.
+- **Controle total do job**: pausar, retomar, cancelar pendentes, **forçar cancelamento**
+  (encerra o worker dono da tarefa e o recria), **retomar job cancelado** e **repetir falhas**.
+  Após retomar/repetir, a tela reconecta o SSE/polling e ressincroniza o estado mesmo se a
+  API responder `409`; cancelar um job já terminal é idempotente (devolve o estado atual).
+  O SSE reconecta a partir do último evento já incluído no snapshot (`?after=`), então
+  eventos terminais de ciclos antigos não congelam a tela; o tempo decorrido/ETA recomeça
+  no novo ciclo (e, ao retomar de uma pausa, o tempo pausado é descontado).
+- **Paralelismo real**: pool persistente de processos trabalhadores (contorna o GIL),
+  com limites de concorrência por ferramenta (ex.: IA do rembg = 1 por vez; compressão e
+  avatar até o número de workers).
+- **Retomada após queda/restart**: estado persistido em SQLite; jobs interrompidos voltam
+  para a fila e itens já concluídos nunca são reprocessados.
+- **Progresso em tempo real**: eventos por etapa persistidos e transmitidos via **SSE**
+  (`/api/jobs/{id}/events`) com replay por `Last-Event-ID`/`after`, heartbeat e fallback de
+  polling; ETA calculado por velocidade real de conclusão. Jobs retomados/repetidos têm
+  ciclos separados: o replay ignora eventos terminais de ciclos anteriores.
+- **Resultados**: galeria por categoria/data (sem fundo, comprimidos, **avatares**,
+  vetorizados, originais), preview em modal, fundo xadrez para transparência, download
+  individual, **excluir arquivo com confirmação** (botão ao lado de visualizar), **Ver
+  atividade** (abre o job que gerou o arquivo) e ZIP do job.
+- **Ajustes**: 6 temas TweakCN embutidos + modo claro/escuro, preferência de inbox,
+  diagnóstico do sistema (workers, rembg/modelo, caminhos, CLI equivalente).
+- **Responsivo** (320px+) e acessível (`role=progressbar`, `aria-live`, `prefers-reduced-motion`).
+
+### Ferramentas de imagem
+- 🧠 **Remoção de fundo**: `auto` (heurística), `ai` (rembg/ONNX em CPU) ou `color`
+  (cor sólida com tolerância; detecção automática da cor da borda).
+- 🗜️ **Compressão/conversão**: WebP/JPG/PNG, qualidade, lossless, manter formato;
+  arquivos < 50 KB são copiados sem alteração.
+- 🔍 **Análise** (`anlz-cmpss` / botão Analisar): transparência, complexidade,
+  formato/qualidade sugeridos, redução esperada e trade-offs — sem modificar arquivos.
+- 👤 **Avatar**: reduz para até 1024px e converte para WebP (ou mantém formato),
+  baixando a qualidade (90 → 10) até caber no limite em KB.
+- 🔠 **Vetorização SVG**:
+  - `outline` (vtracer): `color`/`binary`, presets `excellent`/`standard`/`draft`,
+    `hierarchical` (`stacked`/`cutout`), `upscale` e overrides avançados; preserva
+    transparência (chroma-key + recolor de monocromáticos).
+  - `centerline` (scikit-image skeleton): traço único com `pathLength="1"`, ideal para
+    animação de escrita (`stroke-dasharray`).
 
 ---
 
-## 📁 Project Structure
+## 🧰 Requisitos
+
+- Python **3.12+** e [uv](https://docs.astral.sh/uv/) (recomendado; o projeto usa
+  `pyproject.toml` PEP 621 + `uv.lock`).
+- Node.js **20+** e npm (para compilar o frontend em `web/`).
+- GPU não é necessária. A IA usa `rembg` 2.x + `onnxruntime` em CPU; na primeira execução
+  o modelo padrão `bria-rmbg` (~1 GB) é baixado para
+  `~/.rembg/models/bria-rmbg/bria-rmbg.onnx` (modelos legados em `~/.u2net/` também são
+  reconhecidos pelo diagnóstico).
+- Linux / macOS / Windows.
+
+---
+
+## 📦 Instalação
+
+```bash
+uv sync --dev
+
+# frontend (uma vez, ou após mudar arquivos em web/src)
+cd web
+npm install
+npm run build
+cd ..
+```
+
+> O `run.sh` / `Executar_remove_bg.bat` compilam o frontend automaticamente se
+> `web/dist/index.html` não existir e o npm estiver disponível.
+
+---
+
+## ▶️ Execução
+
+### Interface web local
+
+```bash
+uv run remove-bg serve --open
+# ou
+./run.sh
+```
+
+- Por padrão escuta em `http://127.0.0.1:8010/`. Para escolher outra porta use
+  `--port <número>` (portas abaixo de 1024 exigem root no macOS/Linux).
+- Opções de `serve`: `--host` (padrão `127.0.0.1`), `--port` (padrão `8010`), `--open`, `--base` (diretório
+  de trabalho com `images/`, `originals/` etc.; padrão `app/`), `--data-dir` (padrão
+  `data/`), `--web-dir` (padrão `web/dist`), `--workers` (nº de processos trabalhadores;
+  padrão `min(4, CPU-1)`).
+
+### Acessar pelo celular (mesma rede Wi-Fi)
+
+```bash
+uv run remove-bg serve --host 0.0.0.0 --port 8010 --open
+```
+
+Depois abra `http://<IP-da-máquina>:8010`. **Atenção:** o app não tem autenticação; use
+apenas em rede local confiável e nunca exponha a porta à internet.
+
+### Desenvolvimento do frontend
+
+```bash
+# terminal 1 — backend na 8010
+uv run remove-bg serve --port 8010
+# terminal 2 — Vite em 5173 com proxy /api → 127.0.0.1:8010
+cd web && npm run dev
+```
+
+`npm run build` roda `tsc --noEmit` e gera `web/dist`, servido pelo FastAPI.
+
+### Launchers nativos
+
+- **Linux/macOS:** `./run.sh` (aceita argumentos extras, ex.: `./run.sh --port 8010`).
+- **Windows:** dê dois cliques em `Executar_remove_bg.bat` (usa `uv` se existir; senão
+  `py`/`python` com `PYTHONPATH`).
+
+---
+
+## 🖥️ Interface web
+
+### Estúdio
+1. Envie imagens (PNG/JPG/JPEG/WebP, até 50 MB cada) por arrastar-e-soltar ou use o que já
+   está em `app/images/`.
+2. Opcionalmente clique em **Analisar**: abre um painel de escaneamento (com skeleton e
+   feixe animado por imagem) e, ao concluir, mostra **sugestões separadas por imagem**:
+   transparência, complexidade, formato/qualidade sugeridos e **receitas acionáveis**
+   (“Melhor próximo passo” + alternativas, incluindo **Avatar** para qualquer imagem).
+   O botão **Aplicar recomendação** seleciona
+   aquele arquivo, carrega a ferramenta já configurada e rola até o formulário. Nada é
+   alterado durante a análise.
+3. Escolha a ferramenta (**Remover fundo**, **Comprimir**, **Avatar**, **Vetorizar**),
+   ajuste os parâmetros, decida se mantém cópia na inbox e clique em **Executar**.
+   *Por padrão “manter cópia na inbox” vem **ligado**: o original é copiado para
+   `originals/` e permanece em `app/images/`; desligue o switch para movê-lo.*
+4. Sem seleção, a ferramenta processa todos os arquivos da inbox.
+
+### Atividade (job estilo rastreio de pedido)
+- Cabeçalho: ferramenta, `#id`, status, parâmetros, **percentual em destaque** (no bloco
+  superior direito, no card **Progresso**, na legenda da barra e em cada arquivo), ETA,
+  tempo decorrido, barra de progresso e contadores (Total, Entregues, Falhas, Cancelados
+  e **Progresso** por último).
+- **Stepper / checklist e contadores**: o corpo do card usa **container queries** e fica
+  em duas colunas lado a lado quando o card tem ≥ 384px: à **esquerda** os contadores
+  (Total, Entregues, Falhas, Cancelados, **Progresso** por último) empilhados um embaixo
+  do outro; à
+  **direita** o checklist de etapas na vertical (Recebido → Arquivando original → … →
+  Salvando, com conectores e legenda de status), centralizado horizontalmente no painel
+  com os círculos alinhados entre si. Em cards mais estreitos (celulares) os
+  contadores ficam em 2 colunas e o checklist vem logo abaixo, também vertical. Nada de
+  scroll horizontal ou rótulos cortados.
+- **Histórico**: cada job aparece com um **badge colorido com ícone da ação**
+  (*Remover fundo* âmbar, *Comprimir* azul, *Formatar avatar* violeta, *Vetorizar SVG*
+  verde), `#id`, status e parâmetros.
+- **Arquivos**: cada arquivo é uma “entrega”, com a miniatura da imagem (sem miniatura
+  sobreposta de saída), barra de etapas, **percentual do arquivo**
+  (`etapas concluídas / total`), etapa atual, tempo, tentativas, erro e badges de
+  métricas. **Clicar na miniatura** (ou no botão *Resultados*) de um item concluído abre
+  a galeria na categoria/data correta, destaca o arquivo e abre o preview.
+- **Registro**: log estruturado ao vivo com timestamp; ao rolar para cima aparece o botão
+  **Ir para o final**.
+- **Layout 100dvh adaptativo**: em alturas confortáveis a página Atividade ocupa a
+  viewport (cabeçalho + conteúdo) com *Histórico*, *Arquivos* e *Registro em tempo real*
+  alinhados pela borda inferior e *Arquivos*/*Registro* com a mesma altura e scroll
+  interno. Quando a altura não é suficiente (ex.: 1366×768, 1440×500 ou menos), o
+  conteúdo mantém uma altura mínima confortável no desktop (painéis ~305px; no modo
+  empilhado valem os limites de 230px a 380/440px abaixo) e a área de Atividade
+  ganha **scroll vertical próprio** com barra estilizada (`.app-scrollbar`), guia
+  **“Rolar para ver mais”** com gradiente na base (some ao chegar ao fim) e
+  *Histórico* acompanha a altura total do conteúdo, alinhado aos painéis, e não há
+  rolagem horizontal. O scroll do mouse também encadeia dos painéis internos para o
+  scroll da Atividade ao atingir o fim de cada lista.
+- **Alturas no modo empilhado (mobile/tablet, < 1024px)**: *Arquivos* e *Registro em
+  tempo real* têm altura **mínima de 230px** (a mesma do painel *Histórico*, ~1,5 card)
+  e **máxima de 380px** (440px a partir de `sm`). O painel cresce conforme o conteúdo
+  entre esses limites — sem espaço em branco sobrando com poucos itens — e ativa o
+  scroll interno ao atingir a altura máxima. No desktop (`lg+`) continuam preenchendo a
+  altura da linha lado a lado.
+- **Margens laterais no modo empilhado**: quando os cards ficam um sobre o outro
+  (largura < 1024px), a área rolável ganha margens laterais internas (`26px` no celular,
+  `44px` em tablets, `24px` no desktop) por onde é possível rolar com o mouse sem estar
+  sobre um card.
+- **Botão “Voltar ao topo”**: ao rolar a Atividade além de ~160px aparece um botão
+  circular no canto inferior direito; ele rola suavemente de volta ao topo e some quando
+  o scroll chega ao início. A pílula **“Rolar para ver mais”** permanece centralizada na
+  base enquanto houver conteúdo abaixo.
+- **Painéis colapsáveis**: os cabeçalhos de *Arquivos* e *Registro em tempo real* têm um
+  botão de chevron para recolher/expandir cada painel, com **animação visível de
+  crescimento/recolhimento** (~380ms: altura + fade + leve escala vertical) e chevron
+  girando em 300ms. O conteúdo permanece montado (inerte quando recolhido) para animar
+  na abertura e no fechamento. Ao recolher, só o cabeçalho fica visível e o outro painel
+  mantém a altura cheia; com ambos recolhidos a página encolhe. O botão **Ir para o
+  final** do log fica no canto inferior esquerdo do painel.
+- **Outros colapsáveis**: *Ajustes avançados* do Vetorizar usa o mesmo componente
+  (`CollapsibleContent`), com crescimento de altura + fade/escala; o painel *Análise
+  inteligente* também entra/sai com animação de altura + fade/escala (Motion).
+- **Controles**:
+  - **Pausar**: não agenda novos itens; os em execução terminam; itens restantes ficam
+    pendentes.
+  - **Retomar**: volta a agendar pendentes (ou cancelados, no caso de job cancelado).
+  - **Cancelar pendentes**: cancela o que ainda não começou e deixa os itens em execução
+    terminarem; o que já foi concluído é preservado.
+  - **Forçar cancelamento**: encerra o processo worker que está executando a tarefa
+    (respawn imediato pelo orquestrador) e marca o item como cancelado; itens concluídos
+    continuam preservados. Cancelamento normal também descarta tarefas que ainda não
+    começaram, evitando itens presos em “Aguardando worker”.
+  - **Repetir falhas**: reenfileira apenas itens com status `failed`.
+  - **Baixar ZIP**: junta as saídas concluídas do job.
+- Mini-tracker flutuante aparece nas demais telas enquanto há job ativo.
+
+### Resultados
+- Abas: **Sem fundo**, **Comprimidos**, **Avatares**, **Vetorizados**, **Originais**;
+  seletor de data.
+- Preview em modal com fundo xadrez para transparência; SVGs servidos com
+  `Content-Security-Policy: sandbox`.
+- Cada arquivo tem **Baixar**, **Atividade** (quando gerado por um job; leva ao job
+  concluído na página Atividade com o item destacado), **Excluir** (com confirmação) e
+  **Visualizar**. O modal de preview também oferece **Ver atividade**, **Excluir arquivo**
+  e **Baixar arquivo**.
+- **Avatares** ficam em `app/avatars/AAAA-MM-DD/` (WebP por padrão). Saídas antigas de
+  avatar em `compressed/` são **migradas automaticamente** para `avatars/` no próximo
+  início do servidor (idempotente, atualizando `job_items.output_path`).
+
+### Ajustes
+- **Temas TweakCN** (Claude padrão, Vercel, Catppuccin, Modern Minimal, Northern Lights,
+  Darkmatter) e modo **claro/escuro**; preferência salva em SQLite.
+- Status do sistema: versão, Python/SO, workers vivos, modelo rembg em cache, caminhos e
+  comandos CLI equivalentes.
+
+---
+
+## 🎨 Temas, Tailwind CSS v4, shadcn/ui e TweakCN
+
+- Frontend: **React 19 + TypeScript + Vite 8 + Tailwind CSS v4** (`@tailwindcss/vite`) +
+  **shadcn/ui** (componentes em `web/src/components/ui`) + `lucide-react`, `sonner`,
+  `motion`.
+- **Arquivo único de CSS:** `web/src/index.css` concentra Tailwind, tokens shadcn
+  (`:root` claro e `.dark` escuro), `@theme inline`, base e utilitários próprios
+  (`.checkerboard`, shimmer etc.). Não há outros arquivos `.css`.
+- O tema padrão (**Claude**, `https://tweakcn.com/r/themes/claude.json`) foi aplicado no
+  `index.css` com o CLI do shadcn, seguindo a skill **`tweakcn-themes`**:
+  ```bash
+  cd web
+  npx shadcn@4.24.1 add "https://tweakcn.com/r/themes/claude.json" --yes
+  ```
+  Os blocos `:root` e `.dark` são mantidos separados (exatamente como o CLI espera) e as
+  extensões do projeto ficam em blocos próprios fora deles. `components.json` aponta
+  `tailwind.css` para `src/index.css` e os aliases para `@/`.
+- Os demais temas TweakCN ficam em `web/src/lib/themes.ts` (variáveis `theme`/`light`/`dark`
+  dos registries oficiais) e são aplicados em tempo de execução via variáveis CSS no
+  `<html>`; o tema `default` (Claude) apenas alterna a classe `.dark`. O seletor fica em
+  **Ajustes → Aparência**.
+- Para trocar o tema padrão, rode o comando acima com outro id (ex.: `catppuccin`) e
+  ajuste a lista em `themes.ts` se quiser que ele também apareça no seletor.
+
+---
+
+## 🧠 Como funciona
+
+### Pastas e arquivamento
+- Inbox: `app/images/` (ou `--base`).
+- Originais arquivados por data: `app/originals/AAAA-MM-DD/`.
+- Saídas por data: `app/no-bg/`, `app/compressed/`, `app/avatars/`, `app/vectorized/`.
+- **Nunca sobrescreve**: saídas levam timestamp curto `HHMMSS` no nome e colisões no
+  mesmo segundo ainda ganham sufixo `-1`, `-2`, ...
+- Por padrão o original é **copiado** (cópia na inbox ligada): fica em `app/images/` e
+  uma cópia vai para `originals/AAAA-MM-DD/`. Desligando “manter cópia na inbox” (ou
+  `keep_in_inbox: false`), o original é movido. Itens retomados reutilizam o original já
+  arquivado (o arquivo nunca é movido/copiado duas vezes pelo mesmo item).
+- Se o original sumiu e o caminho não foi registrado (ex.: queda durante o arquivamento),
+  o worker procura pelo nome em `originals/*/`.
+
+### Detalhes de cada ferramenta
+- **Remover fundo**
+  - `ai`: `rembg.remove()` com o modelo padrão do rembg 2.x (`bria-rmbg`, ONNX em CPU,
+    ~1 GB baixado na primeira execução em `~/.rembg/models/`; o progresso do download
+    aparece no terminal do servidor e o evento inicial é registrado no log do job).
+  - `color`: remove (alpha 0) todos os pixels dentro da tolerância em relação à cor-alvo
+    (vetorizado com NumPy). Não faz flood-fill: pixels da mesma cor dentro do sujeito
+    também são removidos, e bordas suavizadas podem deixar halo.
+  - `auto`: olha os primeiros 200 pixels; se > 65% forem quase brancos (canais > 240),
+    usa `color` com cor detectada na borda; caso contrário usa IA. Fundos sólidos escuros
+    ou coloridos vão para IA.
+  - Saída sempre PNG (`<nome>_HHMMSS_NO_BG.png`) com transparência.
+- **Comprimir**: prioridade `keep_format` > `format` > automático (análise por bytes/pixel
+  + transparência). JPG achata transparência sobre branco; PNG usa `optimize`; `lossless`
+  tem efeito em WebP. Arquivos < 50 KB são copiados sem alteração. Saída em
+  `app/compressed/AAAA-MM-DD/<nome>_HHMMSS.<ext>`.
+- **Avatar**: `max_size` em KB (padrão 1000), `keep_format`; redimensiona apenas se
+  exceder 1024px (LANCZOS). Saída em `app/avatars/AAAA-MM-DD/<nome>_HHMMSS.<ext>
+  (também no CLI `fmt-avt`). Com `keep_format` em PNG, a qualidade não reduz o tamanho e o
+  limite pode não ser atingido (limitação conhecida).
+- **Vetorizar**:
+  - `outline`: vtracer (suporta API nova `Config`/`convert_file` do vtracer ≥ 1.0 e a API
+    antiga). Presets: excellent (padrão), standard, draft. Transparência: monocromático
+    vira binary + recolor na cor dominante; multicolor usa chroma-key magenta removido do
+    SVG final (fundo transparente real).
+  - `centerline`: binariza (Otsu ou threshold fixo), limpeza morfológica, `skeletonize`,
+    traça polylines, simplifica (Douglas-Peucker) e gera `<path>` com `fill="none"`,
+    `pathLength="1"` e `stroke-dasharray`. Usa polylines (sem Bézier).
+  - SVG mantém as dimensões originais via `viewBox`; saída `app/vectorized/AAAA-MM-DD/<nome>_HHMMSS.svg`.
+
+> **Nomes com timestamp**: todas as saídas levam `HHMMSS` (hora local) antes da extensão
+> (e antes de `_NO_BG` no caso de remoção de fundo) para não sobrescrever arquivos gerados
+> no mesmo dia. Em colisões dentro do mesmo segundo, o sufixo `-1`, `-2`… ainda é aplicado.
+- **Formatos**: entrada PNG/JPG/JPEG/WebP; saída PNG, JPG, WebP ou SVG.
+
+### Motor de jobs
+- Orquestrador em thread + **pool persistente de processos** (`multiprocessing`, contexto
+  `spawn`); cada worker executa um item por vez, tem **fila própria** (o orquestrador é o
+  único dono do despacho; o worker não disputa tarefas com os demais) e envia eventos de
+  etapa pela fila de eventos.
+- **Lanes e limites**: `remove_bg_ai = 1`, `vectorize = 2`, `vectorize_centerline = 2`,
+  `remove_bg` (cor) / `compress` / `avatar` = até o total de workers.
+- **Etapas reais por ferramenta** persistidas em `job_items` (`step`, `step_index`,
+  `step_total`, `steps`). Percentual do job = média ponderada dos itens (concluídos valem
+  1; em execução valem `step_index / step_total`).
+- **ETA** = itens restantes ÷ velocidade média observada no job (após ~0,3s e algum
+  progresso); antes disso mostra “Calculando…”.
+- **Watchdog**: workers que morrem são substituídos (com backoff) e o item falha com
+  mensagem clara; itens sem heartbeat por 60s são encerrados e marcados como falha; tarefas
+  que não iniciam em 15s (worker não confirma `started`) falham e o worker é recriado.
+- **Encerramento limpo** (`SIGINT`/`SIGTERM`): itens em execução voltam a `pending` e o
+  job para `queued`; os processos filhos são terminados. No próximo boot os jobs
+  pendentes/em execução são recuperados; jobs em `cancelling` têm os restantes cancelados.
+- Nenhum comando é executado via shell; o processamento usa apenas bibliotecas Python (ou
+  processos filhos controlados pelo `multiprocessing`).
+
+---
+
+## 🗄️ Banco de dados e eventos
+
+SQLite em `data/remove_bg.db` (WAL, `busy_timeout`, schema versionado por
+`PRAGMA user_version`; **não** versionado no Git — `data/` está no `.gitignore`).
+
+| Tabela | Conteúdo |
+|---|---|
+| `jobs` | ferramenta, parâmetros (JSON), status, contadores, `cancel_requested`, timestamps, erro |
+| `job_items` | arquivo de entrada, original arquivado, saída, status, etapa atual/índice/total/lista, tentativas, pid do worker, métricas JSON, erro, duração |
+| `job_events` | trilha append-only de eventos (`seq` autoincremento) para SSE e logs (`type = log`) |
+| `settings` | `theme`, `color_mode`, `keep_in_inbox` (padrão `true`) |
+
+Status de job: `queued → running → (paused ⇄ running) → completed | partial | failed | cancelled`.
+Job cancelado pode ser retomado → `queued`; falhas podem ser repetidas (`retry`).
+
+---
+
+## 🔌 API
+
+Base: `http://127.0.0.1:8010` (sem autenticação, uso local).
+Erros: `400` validação/pré-condição, `404` não encontrado, `409` estado inválido, `422`
+tipo inválido.
+
+| Método e rota | Descrição |
+|---|---|
+| `GET /api/health` | versão, Python/SO, caminhos, status do rembg/modelo, scheduler/workers, job ativo |
+| `POST /api/uploads` | multipart `files` → salva na inbox com nome seguro/deduplicado; retorna `uploaded[]` e `errors[]` |
+| `GET /api/inbox` | lista arquivos da inbox com dimensões, tamanho, `modified_at`, `url` |
+| `GET /api/inbox/{nome}` | serve a imagem da inbox (`?download=1` força download) |
+| `DELETE /api/inbox/{nome}` | remove arquivo da inbox |
+| `POST /api/analyze` | `{files?: [nomes]}` → resultado bruto de `analyze_image` por arquivo (sem efeitos); a UI transforma em recomendações por imagem |
+| `POST /api/jobs` | `{tool, params, files?, keep_in_inbox?}` → `202` com o job criado |
+| `GET /api/jobs?limit=&status=` | histórico (resumos) + lista de ativos |
+| `GET /api/jobs/active` | `{job: detalhe | null}` do job ativo mais recente |
+| `GET /api/jobs/{id}` | detalhe completo: resumo + `items[]` + `logs[]` + `last_event_seq` (usado para conectar o SSE sem replay antigo) |
+| `GET /api/jobs/{id}/events` | **SSE** (`id: seq`, `data: {seq,type,payload,created_at}`); aceita `?after=` ou `Last-Event-ID`; encerra em estado terminal |
+| `POST /api/jobs/{id}/pause` | pausa (409 se não estiver `queued`/`running`) |
+| `POST /api/jobs/{id}/resume` | retoma job `paused` ou `cancelled` |
+| `POST /api/jobs/{id}/cancel` | `{force?: bool}` — cancela pendentes ou força o worker dono da tarefa; idempotente (200) se o job já terminou |
+| `POST /api/jobs/{id}/retry` | reenfileira itens `failed` |
+| `GET /api/jobs/{id}/download` | ZIP das saídas concluídas do job |
+| `GET /api/files?category=&date=` | galeria: categorias `originals`, `no-bg`, `compressed`, `avatars`, `vectorized`; datas e arquivos; cada arquivo inclui `job_id`, `item_id` e `tool` quando gerado/arquivado por um job (senão `null`) |
+| `GET /api/files/{category}/{date}/{name}` | serve arquivo (`?download=1`); SVG com CSP sandbox |
+| `DELETE /api/files/{category}/{date}/{name}` | exclui o arquivo do disco (galeria) e remove o diretório do dia se ficar vazio |
+| `GET /api/settings` / `PUT /api/settings` | preferências (`theme`, `color_mode`, `keep_in_inbox`) |
+| `GET /` + `/{path}` | build do frontend (`web/dist`) com fallback SPA |
+
+Parâmetros aceitos em `POST /api/jobs`:
+- `remove_bg`: `{type: auto|ai|color, color: auto|white|black|#hex, tolerance: 0-255}`
+- `compress`: `{quality: 0-100, format: auto|webp|jpg|jpeg|png, keep_format, lossless}`
+- `avatar`: `{max_size: 10-100000 (KB), keep_format}`
+- `vectorize`: `{mode: outline|centerline}`; outline: `colormode`, `hierarchical`, `preset`,
+  `upscale` (1-8), opcionais `filter_speckle`, `color_precision`, `corner_threshold`,
+  `length_threshold`, `path_precision`; centerline: `threshold` (0-255 ou null = Otsu),
+  `invert`, `stroke_width` (1-100).
+
+Eventos SSE (`type`): `job` (`{job: resumo}`), `item` (`{job, item}`), `log`
+(`{level, message}`). O cliente também mantém polling de segurança a cada 4s.
+
+Segurança local: extensões e tamanho de upload validados, verificação de imagem pelo
+Pillow, limite de pixels, sanitização de nomes, contenção de caminho (anti path traversal),
+`X-Content-Type-Options: nosniff`, SVG com `Content-Security-Policy: sandbox`, nenhum
+upload em diretório fora de `app/images/`.
+
+---
+
+## ⌨️ CLI (continua funcionando)
+
+Todos os comandos operam sobre `app/images/` (originais movidos para
+`app/originals/AAAA-MM-DD/`) e aceitam as mesmas opções de antes.
+
+```bash
+# remover fundo
+uv run rmbg                          # auto
+uv run rmbg --type ai                # força IA (rembg)
+uv run rmbg --type color --color white --tolerance 25
+uv run rmbg --type color --color "#f5f5f5"
+
+# analisar (sem modificar)
+uv run anlz-cmpss
+
+# comprimir/converter
+uv run cmpss                         # automático
+uv run cmpss --quality 75
+uv run cmpss --format webp
+uv run cmpss --keep-format
+uv run cmpss --lossless
+
+# avatar (≤ 1024px, ≤ limite KB; WebP por padrão)
+uv run fmt-avt
+uv run fmt-avt --max-size 500 --keep-format
+
+# vetorizar (lote na inbox ou arquivo único com -o)
+uv run img2svg --mode outline --preset excellent --colormode binary
+uv run img2svg --mode outline --preset excellent --colormode color
+uv run img2svg --mode centerline --threshold 128 --invert --stroke-width 4
+uv run img2svg /caminho/entrada.png -o ./saida.svg --no-preserve-original
+```
+
+Opções extras de `img2svg`: `--hierarchical stacked|cutout`, `--filter-speckle`,
+`--color-precision`, `--corner-threshold`, `--length-threshold`, `--path-precision`,
+`--upscale`. Os comandos aceitam `--help`.
+
+`generate_logo.py` continua sendo um script avulso para gerar o `logo.png` before/after
+usando rembg.
+
+---
+
+## 🧪 Testes e qualidade
+
+```bash
+uv run pytest                       # 33 testes: processor, vectorizer, fs, API, scheduler e SSE
+uv run ruff check app tests --select F,E9
+cd web && npm run build             # tsc --noEmit + vite build
+```
+
+- Testes de backend usam diretórios temporários e não tocam `app/` nem o banco real.
+  A IA do rembg não é baixada nos testes; itens usam estratégia por cor, compressão,
+  avatar e vetorização reais em imagens sintéticas.
+- Cenários cobertos incluem: pausa/retomada, cancelamento normal e forçado (com respawn
+  de worker), regressão `force cancel → resume → cancel normal` sem worker órfão nem item
+  preso em “Aguardando worker”, cancelamento idempotente em job terminal, nomes de saída
+  com timestamp `HHMMSS`, tempo/SSE reiniciados ao retomar (sem replay do ciclo antigo),
+  retry de falhas, recuperação após restart, paralelismo com 2 workers, replay de SSE,
+  upload/validação, path traversal e fallback SPA.
+- O fluxo de UI (upload, execução, pausa/retomada, vetorização, galeria, temas, modo
+  claro e layout mobile) foi validado com Playwright/Chromium durante o desenvolvimento;
+  `playwright` fica em `web/package.json` como dependência de desenvolvimento.
+- Scroll e altura da página Atividade foram validados com Playwright em 1440×900,
+  1366×768, 1280×700, 1280×600, 1440×500, 1024×500, 390×844 e 844×390: alinhamento das
+  bordas, altura mínima dos painéis, scroll interno, guia “Rolar para ver mais”, colapso
+  dos painéis, botão “Voltar ao topo”, wheel nas margens e encadeamento de scroll.
+- No modo empilhado, alturas de *Arquivos* e *Registro* foram medidas com Playwright em
+  390×844 (1 item → 230px; 10 itens → 380px com scroll) e 700×800 (1 item → 230px;
+  10 itens → 440px com scroll), além de 1440×900 sem regressão no layout lado a lado.
+- As animações de colapso/expansão foram verificadas com Playwright em 390×844,
+  700×800 e 1440×900: alturas intermediárias durante ~380ms (ex.: painel de arquivos
+  recolhendo de 301px → 50px no desktop e 230/380px → 50px no mobile), sem saltos,
+  *Ajustes avançados* (0 → ~154px → 0) e fechamento animado da *Análise inteligente*.
+- O hero do job (contadores à esquerda + checklist vertical à direita) foi validado com
+  Playwright em 1440×900, 1280×800, 1024×768, 900×800, 700×800, 560×800, 390×844 e
+  320×700: duas colunas a partir de 384px de card, empilhado abaixo disso, sem overflow
+  horizontal, sem texto cortado e sem erros de console.
+- CI em `.github/workflows/tests.yml`: matriz Ubuntu/Windows/macOS com uv + Node, build do
+  frontend, pytest e lint crítico.
+
+---
+
+## 📁 Estrutura do projeto
 
 ```text
 remove-bg/
-├── app/
-│   ├── fs.py              # Filesystem helpers (images/originals/no-bg/compressed/vectorized)
-│   ├── processor.py       # Background removal + compression
-│   ├── vectorizer.py      # Raster → Vector (vtracer outline + skeleton centerline)
-│   ├── main.py            # CLI entry points (rmbg, cmpss, anlz-cmpss, fmt-avt, img2svg)
-│   └── __init__.py
-├── app/images/            # Drop images here
-├── app/originals/
-│   └── YYYY-MM-DD/        # Archived original images
-├── app/no-bg/
-│   └── YYYY-MM-DD/        # Processed images (no background)
-├── app/compressed/
-│   └── YYYY-MM-DD/        # Compressed images
-├── app/vectorized/
-│   └── YYYY-MM-DD/        # Vectorized SVGs
-├── pyproject.toml
+├── app/                      # backend Python
+│   ├── config.py             # AppPaths, limites, porta padrão 8010
+│   ├── fs.py                 # inbox, arquivamento por data, dedupe de nomes
+│   ├── processor.py          # rembg/cor, análise, compressão, avatar (sem prints)
+│   ├── vectorizer.py         # outline (vtracer 0.6/1.0) + centerline (skeleton)
+│   ├── worker.py             # processo trabalhador + etapas/eventos
+│   ├── scheduler.py          # pool de processos, filas, pause/cancel/resume/retry, watchdog
+│   ├── db.py                 # SQLite (jobs, itens, eventos, settings)
+│   ├── events.py             # broker SSE em memória + persistência
+│   ├── migrations.py         # migração idempotente de avatares legados compressed/→avatars/
+│   ├── presenters.py         # resumo, progresso, ETA, URLs de preview
+│   ├── server.py             # FastAPI (API, SSE, uploads, arquivos, static)
+│   ├── cli.py                # `remove-bg serve`
+│   ├── main.py               # comandos legados (rmbg, cmpss, anlz-cmpss, fmt-avt, img2svg)
+│   └── images|originals|no-bg|compressed|avatars|vectorized/   # runtime (gitignored)
+├── web/                      # frontend React + Vite + Tailwind v4 + shadcn
+│   ├── index.html / vite.config.ts / tsconfig.json / components.json
+│   ├── public/favicon.svg
+│   └── src/
+│       ├── index.css         # ÚNICO CSS (Tailwind v4 + TweakCN Claude + tokens)
+│       ├── lib/              # api, format, themes (TweakCN), utils
+│       ├── hooks/useJobDetail.ts
+│       ├── components/ui/    # shadcn/ui (button, card, tabs, dialog, select, ...)
+│       ├── components/CollapsibleContent.tsx  # colapso animado (altura + fade + escala)
+│       ├── components/JobTracker.tsx          # hero, checklist, arquivos, registro, animações
+│       └── features/         # StudioView, JobsView, GalleryView, SettingsView, AnalyzePanel
+├── tests/                    # pytest (conftest, processor, vectorizer, fs, api, scheduler)
+├── data/remove_bg.db         # SQLite local (gitignored)
+├── run.sh / Executar_remove_bg.bat
+├── .github/workflows/tests.yml
+├── pyproject.toml / uv.lock  # backend (hatchling + uv)
 └── README.md
-````
-
----
-
-## 🚀 How It Works
-
-1. Place images inside the `app/images/` folder
-2. Run the command
-3. The tool will:
-
-   * Decide the best strategy automatically (**AUTO mode**)
-   * Or use a forced strategy if specified
-   * Move original images to `originals/<date>/`
-   * Save background-removed images to `no-bg/<date>/`
-   * Save compressed images to `compressed/<date>/`
-   * Save vectorized SVGs to `vectorized/<date>/`
-   * Keep the `images/` folder clean
-
----
-
-## 🧰 Requirements
-
-* Python **3.12+**
-* Poetry **2.x**
-* Linux / macOS (Windows should work but is not the main target)
-
----
-
-## 📦 Installation
-
-```bash
-git clone https://github.com/andersonlimacrv/remove-bg.git
-cd remove-bg
-poetry install
 ```
 
 ---
 
-## ▶️ Usage
+## 🛠️ Stack
 
-### 🔹 Automatic mode (default)
-
-Uses a heuristic to choose the best strategy:
-
-* Solid / mostly white background → 🎨 **COLOR**
-* Complex background → 🤖 **AI**
-
-```bash
-poetry run rmbg
-```
+- **Backend**: Python 3.12+, FastAPI, Uvicorn, Pydantic, SQLite (stdlib), multiprocessing,
+  Pillow, NumPy, rembg + onnxruntime, vtracer, scikit-image, scipy, svgwrite.
+- **Frontend**: React 19, TypeScript, Vite 8, Tailwind CSS v4 (`@tailwindcss/vite`),
+  shadcn/ui (Radix UI), TweakCN (6 temas), lucide-react, sonner, motion, tw-animate-css.
+- **Gerenciamento**: uv + hatchling (backend); npm + package-lock (frontend). A migração
+  de Poetry para uv manteve o `pyproject.toml` em PEP 621 e todos os console scripts.
+- **Testes/CI**: pytest, httpx/TestClient, ruff, Playwright (dev), GitHub Actions.
 
 ---
 
-### 🔹 Force AI strategy
+## ⚠️ Limitações conhecidas
 
-Recommended for people, products and complex images.
-
-```bash
-poetry run rmbg --type ai
-```
-
----
-
-### 🔹 Force color-based strategy
-
-Recommended for logos, icons and solid backgrounds.
-
-```bash
-poetry run rmbg --type color
-```
+- O gráfico de fundo do modo `auto` só detecta fundo quase-branco (não qualquer cor
+  sólida); para fundos escuros/coloridos use `--type color` na UI/CLI.
+- Remoção por cor é global por pixel (sem flood-fill) e não suaviza bordas.
+- IA roda em CPU com o modelo padrão do rembg e baixa o modelo na primeira execução.
+- `fmt-avt --keep-format` com PNG pode não atingir o limite de tamanho (qualidade não se
+  aplica a PNG).
+- Formatos de entrada limitados a PNG/JPG/JPEG/WebP (sem GIF animado, HEIC, AVIF, TIFF).
+- Sem autenticação e pensado para uso local em uma máquina; não exponha à internet.
+- O banco é local e não versionado; para backup/histórico copie `data/` se desejar.
 
 ---
 
-### 🔹 Force specific background color
-```bash
-poetry run rmbg --type color --color white
-poetry run rmbg --type color --color "#f5f5f5"
-```
+## 📄 Licença
 
-### 🔹 Adjust color tolerance
-```bash
-poetry run rmbg --type color --tolerance 25
-```
-
-##  AUTO Strategy Explained
-
-In AUTO mode, the tool :
-
-1. Samples pixels from the image
-2. Detects if the background is mostly white
-3. Chooses:
-
-   * 🎨 COLOR strategy for solid backgrounds
-   * 🤖 AI strategy for complex backgrounds
-
-This improves performance and avoids unnecessary AI processing.
-
-## 🧠 AUTO Mode Logic
-
-```yaml
-AUTO:
- ├─ Solid / bright background?
- │   ├─ Yes → Detect color → COLOR
- │   └─ No  → AI (rembg)
-```
-
----
-
-## 🔠 Image to SVG (Vectorization)
-
-Convert any raster image (`PNG/JPG/WEBP`) into a scalable `SVG` vector with excellent quality. Optimized for **logos, icons, line-art and alphabets** — including a full alphabet sheet with all letters in a single image (no grid required).
-
-Two modes are available:
-
-| Mode | Backend | Output | Best for | Animatable as handwriting? |
-|---|---|---|---|---|
-| `outline` (default) | `vtracer` (Rust) | `<path fill="...">` closed shapes | Logos, icons, filled alphabets | No (filled area) |
-| `centerline` | `scikit-image` skeleton | `<path fill="none" stroke="...">` single stroke | Handwriting / thin strokes | **Yes** (`stroke-dasharray`) |
-
-> **Excellent quality is the default** (`--preset excellent`). No tuning needed for most cases.
-
-### 🔹 Batch mode (recommended)
-
-Drop your images into `app/images/` and run:
-
-```bash
-# Outline with excellent quality, binary (B/W) — ideal for P&B alphabets
-poetry run img2svg --mode outline --preset excellent --colormode binary
-
-# Outline color — preserves palette (teal, red, etc.)
-poetry run img2svg --mode outline --preset excellent --colormode color
-
-# Centerline — single stroke for handwriting animation
-poetry run img2svg --mode centerline
-```
-
-Output goes to `app/vectorized/YYYY-MM-DD/*.svg`. Originals are archived to `app/originals/` (use `--no-preserve-original` to keep them in `images/`).
-
-**Example output:**
-```text
-🖼 Found 1 image(s) for vectorization
-⚙ Mode: OUTLINE | Preset: excellent | Color: binary
-
-➡ Processing alphabet.png → SVG
-📦 alphabet.png → alphabet.svg
-📊 69.5KB → 62.7KB | Paths: 27
-⚙️ Backend: vtracer | Params: {'filter_speckle': 2, 'color_precision': 8, ...}
-✅ Saved: app/vectorized/2026-08-23/alphabet.svg
-```
-
-### 🔹 Single file
-
-```bash
-# Vectorize a specific file outside app/images
-poetry run img2svg /path/to/alphabet.png -o ./alphabet.svg --mode outline --colormode binary
-
-# Or keep inside project with custom output
-poetry run img2svg app/images/demo_alphabet.png --mode outline -o /tmp/out.svg --no-preserve-original
-```
-
-### 🔹Alfabeto completo (todas as letras em uma única imagem, sem grade) — caso atual
-
-Se sua imagem já contém `A-Z` espalhadas (ex: `alphabet.png` 2400x800), use **outline binary excellent**:
-
-```bash
-poetry run img2svg --mode outline --preset excellent --colormode binary
-```
-
-Isso gera um único `alphabet.svg` com ~26-27 paths (um por letra), curvas spline suaves e precisão de 8 casas decimais. Para alfabeto colorido, troque para `--colormode color`.
-
-### 🔹 Presets de qualidade
-
-```bash
---preset excellent  # default: filter_speckle=2, color_precision=8, corner=30, length=2.0, path_precision=8
---preset standard   # balanced: speckle=4, precision=6
---preset draft      # fast/light: speckle=16, precision=4
-```
-
-### 🔹 Fine-tuning (override do preset)
-
-```bash
-# Keep tiny details (lower speckle) or discard noise (higher)
-poetry run img2svg --filter-speckle 4
-
-# Bits per channel for color (1-8)
-poetry run img2svg --color-precision 6
-
-# Smoothing controls
-poetry run img2svg --corner-threshold 60 --length-threshold 4.0 --path-precision 5
-
-# Upscale small images before tracing for higher fidelity
-poetry run img2svg --upscale 2
-```
-
-### 🔹 Centerline options (handwriting)
-
-```bash
-# Default Otsu threshold (auto)
-poetry run img2svg --mode centerline
-
-# Fixed threshold 0-255 (for low contrast scans)
-poetry run img2svg --mode centerline --threshold 128
-
-# Invert if stroke is white on dark background
-poetry run img2svg --mode centerline --invert
-
-# Thicker stroke for animation visibility
-poetry run img2svg --mode centerline --stroke-width 5
-```
-
-Centerline SVGs are ready for handwriting animation via `stroke-dasharray`:
-
-```css
-path {
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-  animation: draw 1.2s ease-in-out forwards;
-}
-@keyframes draw { to { stroke-dashoffset: 0; } }
-```
-
-Each stroke is a separate `<path>` with `pathLength="1"` and `stroke-linecap="round"`, so `stroke-dashoffset` animates exactly one pencil trace at a time — ideal for the future `A-Z` writing animation.
-
-### 🔹 When to use which
-
-- **Filled alphabet / logos with solid fills** → `outline --colormode binary` (or `color` if you need teal/red preserved)
-- **Thin handwritten alphabet (pencil, 1 stroke per letter)** → `centerline`
-- **Photo** → not recommended (SVG would be huge, use `cmpss` instead)
-
-### 🔹 Notes
-
-- SVG output preserves original dimensions via `viewBox`; scale infinitely without loss.
-- Transparency (`RGBA`) is composited over white before tracing (vtracer has no alpha).
-- `filter_speckle` removes dust < X px; increase if anti-aliased font generates tiny gray paths.
-
----
-
-## 🧪 Supported Formats
-
-**Input:**
-* PNG
-* JPG / JPEG
-* WEBP
-
-**Output:**
-* PNG (no-bg)
-* WEBP/JPG/PNG (compressed)
-* **SVG** (vectorized)
-
----
-
-## 🗜️ Image Compression
-
-The `remove-bg` tool now includes an image compression module, providing smart compression and analysis without heavy dependencies.
-
-### 🔹 Analyze Images (anlz-cmpss)
-
-Analyze images in the `images/` folder to get compression suggestions without modifying any files. This is great for checking which strategy will be best, especially for AI-generated images.
-
-```bash
-poetry run anlz-cmpss
-```
-
-**Example Output:**
-```text
-🔍 avatar.png
-- No transparency
-- Medium complexity
-→ Suggest: WEBP (quality=80)
-→ Expected reduction: ~60-80%
-Trade-offs:
-- Slight loss in sharp edges possible
-- Much smaller size
-```
-
-### 🔹 Compress Images (cmpss)
-
-Compress images using the suggested strategies or force a specific format.
-
-```bash
-# Auto mode (chooses best format based on heuristics)
-poetry run cmpss
-
-# Force keeping the original format (no conversion)
-poetry run cmpss --keep-format
-
-# Force conversion to a specific format
-poetry run cmpss --format webp
-
-# Adjust quality (lossy formats)
-poetry run cmpss --quality 75
-
-# Force lossless compression
-poetry run cmpss --lossless
-```
-
-**Format Conversion Priority:**
-1. `--keep-format`: ALWAYS preserves the original extension.
-2. `--format X`: Forces conversion to format X.
-3. No arguments: Automatically decides based on heuristics.
-
-**Note:** Files smaller than 50KB are automatically skipped to avoid unnecessary quality loss or size increases.
-
-### 🔹 Format Avatars (fmt-avt)
-
-Guarantees the image is formatted and compressed to fit under a specific size limit (default 1MB) and resizes it to a standard maximum dimension (1024px). Ideal for standardizing user avatars.
-
-```bash
-# Format to standard avatar size (< 1MB)
-poetry run fmt-avt
-
-# Set a custom max size (e.g., 500KB)
-poetry run fmt-avt --max-size 500
-
-# Force keeping the original format (prevents conversion to WebP)
-poetry run fmt-avt --keep-format
-```
-
----
-
-## 🛠️ Tech Stack
-
-![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
-![Poetry](https://img.shields.io/badge/Poetry-white?style=for-the-badge&logo=poetry&logoColor=whit60A5FAe)
-![Pillow](https://img.shields.io/badge/Pillow-violet?style=for-the-badge)
-![rembg](https://img.shields.io/badge/rembg-green?style=for-the-badge)
-![vtracer](https://img.shields.io/badge/vtracer-Rust-orange?style=for-the-badge)
-![scikit-image](https://img.shields.io/badge/scikit--image-blue?style=for-the-badge)
-![svgwrite](https://img.shields.io/badge/svgwrite-lightgrey?style=for-the-badge)
-
-Core libs: `rembg` + `onnxruntime` (AI matting), `Pillow` (imaging), `vtracer` (Rust vectorizer), `scikit-image`/`scipy`/`numpy` (skeleton), `svgwrite` (SVG).
-
----
-
-## 📄 License
-
-MIT License — free for personal and commercial use.
+MIT License — uso pessoal e comercial livre.
