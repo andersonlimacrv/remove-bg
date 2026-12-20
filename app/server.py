@@ -552,20 +552,46 @@ def create_app(
                 active_now = bool(
                     current and current["status"] not in TERMINAL_JOB_STATUSES
                 )
+                current_terminal = bool(
+                    current and current["status"] in TERMINAL_JOB_STATUSES
+                )
+
+                def is_terminal_job_event(event: dict[str, Any]) -> bool:
+                    return (
+                        event["type"] == "job"
+                        and event["payload"].get("job", {}).get("status")
+                        in TERMINAL_JOB_STATUSES
+                    )
+
                 # Jobs retomados/repetidos acumulam ciclos: eventos terminais
                 # antigos não podem encerrar o stream do ciclo atual.
-                terminal_seqs = [
-                    e["seq"]
-                    for e in backlog
-                    if e["type"] == "job"
-                    and e["payload"].get("job", {}).get("status")
-                    in TERMINAL_JOB_STATUSES
-                ]
+                terminal_events = [e for e in backlog if is_terminal_job_event(e)]
                 cutoff = 0
-                if active_now and terminal_seqs:
-                    cutoff = terminal_seqs[-1]
-                elif not active_now and len(terminal_seqs) >= 2:
-                    cutoff = terminal_seqs[-2]
+                if active_now and terminal_events:
+                    cutoff = terminal_events[-1]["seq"]
+                elif current_terminal:
+                    current_finished = current.get("finished_at")
+                    matching_idx: int | None = None
+                    for idx in range(len(terminal_events) - 1, -1, -1):
+                        summary = terminal_events[idx]["payload"].get("job", {})
+                        if summary.get("status") != current["status"]:
+                            continue
+                        if (
+                            current_finished is not None
+                            and summary.get("finished_at") != current_finished
+                        ):
+                            continue
+                        matching_idx = idx
+                        break
+                    if matching_idx is not None:
+                        # Descarta ciclos anteriores ao evento terminal atual.
+                        if matching_idx > 0:
+                            cutoff = terminal_events[matching_idx - 1]["seq"]
+                    elif terminal_events:
+                        # O evento terminal atual ainda não foi persistido:
+                        # descarta todos os terminais antigos e envia o snapshot.
+                        cutoff = terminal_events[-1]["seq"]
+
                 for event in backlog:
                     if event["seq"] <= last_seq:
                         continue
@@ -574,24 +600,20 @@ def create_app(
                         continue
                     last_seq = event["seq"]
                     yield _sse_format(event)
-                    if (
-                        event["type"] == "job"
-                        and event["payload"].get("job", {}).get("status")
-                        in TERMINAL_JOB_STATUSES
-                    ):
+                    if is_terminal_job_event(event):
                         return
-                if cutoff and current and current["status"] in TERMINAL_JOB_STATUSES:
+                if current_terminal:
+                    # Snapshot final garante o estado atualizado; o seq sintético
+                    # é sempre maior que o último evento já entregue.
                     final_job = database.get_job(job_id, include_logs=False)
                     if final_job:
                         summary = summarize_job(final_job, final_job["items"])
-                        yield f"data: {json.dumps({'seq': last_seq, 'type': 'job', 'payload': {'job': summary}, 'created_at': now_iso()}, ensure_ascii=False)}\n\n"
-                    return
-                if current and current["status"] in TERMINAL_JOB_STATUSES:
-                    # envia snapshot final para garantir estado atualizado
-                    final_job = database.get_job(job_id, include_logs=False)
-                    if final_job:
-                        summary = summarize_job(final_job, final_job["items"])
-                        yield f"data: {json.dumps({'seq': last_seq, 'type': 'job', 'payload': {'job': summary}, 'created_at': now_iso()}, ensure_ascii=False)}\n\n"
+                        snapshot_seq = max(
+                            last_seq + 1, database.last_event_seq(job_id)
+                        )
+                        yield (
+                            f"data: {json.dumps({'seq': snapshot_seq, 'type': 'job', 'payload': {'job': summary}, 'created_at': now_iso()}, ensure_ascii=False)}\n\n"
+                        )
                     return
                 while True:
                     if await request.is_disconnected():
@@ -605,11 +627,7 @@ def create_app(
                         continue
                     last_seq = event["seq"]
                     yield _sse_format(event)
-                    if (
-                        event["type"] == "job"
-                        and event["payload"].get("job", {}).get("status")
-                        in TERMINAL_JOB_STATUSES
-                    ):
+                    if is_terminal_job_event(event):
                         break
             finally:
                 broker.unsubscribe(job_id, queue)
