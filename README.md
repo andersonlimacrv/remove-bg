@@ -30,6 +30,55 @@ Tudo roda na sua máquina: SQLite local em `data/remove_bg.db`, arquivos organiz
 
 ---
 
+## 📸 Capturas de tela
+
+Interface real (tema Claude escuro) capturada com **Playwright** em um servidor
+temporário com imagens sintéticas — nenhum dado real do usuário. Os arquivos ficam em
+[`docs/screenshots/`](docs/screenshots).
+
+### Estúdio
+| Inbox e upload | Ferramenta e parâmetros |
+| --- | --- |
+| ![Estúdio — Inbox](docs/screenshots/01-estudio.png) | ![Estúdio — Ferramenta](docs/screenshots/02-estudio-ferramenta.png) |
+| Miniaturas, seleção por arquivo (ou todos), upload por arrastar-e-soltar e análise. | Abas das 4 ferramentas, parâmetros, cópia na inbox e **Executar**. |
+
+### Análise inteligente
+![Estúdio — Análise inteligente](docs/screenshots/03-estudio-analise.png)
+
+Scanner com skeleton/feixe animado e, ao concluir, recomendações por imagem (próximo
+passo + alternativas) com **Aplicar recomendação** carregando a ferramenta já configurada.
+
+### Atividade
+| Em andamento | Concluída |
+| --- | --- |
+| ![Atividade — em andamento](docs/screenshots/04-atividade-em-andamento.png) | ![Atividade — concluída](docs/screenshots/05-atividade-concluida.png) |
+| Checklist de etapas, percentual, ETA, contadores, arquivos em paralelo e log ao vivo. | Recibo final, itens entregues, miniaturas, métricas e **Baixar ZIP**. |
+
+![Atividade — cancelar job](docs/screenshots/06-cancelar-job.png)
+
+Modal de cancelamento com as opções **Cancelar pendentes** (deixa o item atual terminar)
+e **Forçar agora** (encerra o worker dono da tarefa e o recria).
+
+### Resultados
+| Galeria por categoria/data | Preview em modal |
+| --- | --- |
+| ![Resultados — galeria](docs/screenshots/07-resultados.png) | ![Resultados — preview](docs/screenshots/08-resultados-preview.png) |
+| Abas Sem fundo, Comprimidos, Avatares, Vetorizados e Originais, com **Baixar**, **Atividade**, **Excluir** e **Visualizar**. | Fundo xadrez para transparência; **Ver atividade**, **Excluir arquivo** e **Baixar arquivo**. |
+
+### Ajustes
+![Ajustes — temas e preferências](docs/screenshots/09-ajustes.png)
+
+Temas TweakCN (Claude padrão), modo claro/escuro, preferência de inbox e diagnóstico do
+sistema.
+
+### Mobile (390×844)
+| Estúdio | Atividade | Arquivos e registro |
+| --- | --- | --- |
+| ![Mobile — Estúdio](docs/screenshots/10-mobile-estudio.png) | ![Mobile — Atividade](docs/screenshots/11-mobile-atividade.png) | ![Mobile — Arquivos e registro](docs/screenshots/12-mobile-atividade-paineis.png) |
+| Inbox em 2 colunas com navegação e upload adaptados. | Hero empilhado, contadores e checklist vertical centralizado. | Painéis colapsáveis com altura mínima de 230px, máxima de 380px e scroll interno. |
+
+---
+
 ## ✨ Recursos
 
 ### Interface web
@@ -493,9 +542,12 @@ cd web && npm run build             # tsc --noEmit + vite build
   com timestamp `HHMMSS`, tempo/SSE reiniciados ao retomar (sem replay do ciclo antigo),
   retry de falhas, recuperação após restart, paralelismo com 2 workers, replay de SSE,
   upload/validação, path traversal e fallback SPA.
-- O fluxo de UI (upload, execução, pausa/retomada, vetorização, galeria, temas, modo
-  claro e layout mobile) foi validado com Playwright/Chromium durante o desenvolvimento;
-  `playwright` fica em `web/package.json` como dependência de desenvolvimento.
+- O fluxo de UI (upload, análise, execução, pausa/retomada, cancelamento, vetorização,
+  galeria, preview, temas, modo claro e layout mobile) foi validado com
+  Playwright/Chromium durante o desenvolvimento; `playwright` fica em `web/package.json`
+  como dependência de desenvolvimento. As imagens de `docs/screenshots/` foram geradas
+  pelo Playwright em 1440×900 e 390×844 (DPR 2) contra um servidor temporário com
+  imagens sintéticas, sem dados reais.
 - Scroll e altura da página Atividade foram validados com Playwright em 1440×900,
   1366×768, 1280×700, 1280×600, 1440×500, 1024×500, 390×844 e 844×390: alinhamento das
   bordas, altura mínima dos painéis, scroll interno, guia “Rolar para ver mais”, colapso
@@ -512,7 +564,8 @@ cd web && npm run build             # tsc --noEmit + vite build
   320×700: duas colunas a partir de 384px de card, empilhado abaixo disso, sem overflow
   horizontal, sem texto cortado e sem erros de console.
 - CI em `.github/workflows/tests.yml`: matriz Ubuntu/Windows/macOS com uv + Node, build do
-  frontend, pytest e lint crítico.
+  frontend, pytest e lint crítico. O teste de detecção do modelo rembg simula `HOME` e
+  `USERPROFILE` para funcionar também no Windows.
 
 ---
 
@@ -546,6 +599,7 @@ remove-bg/
 │       ├── components/CollapsibleContent.tsx  # colapso animado (altura + fade + escala)
 │       ├── components/JobTracker.tsx          # hero, checklist, arquivos, registro, animações
 │       └── features/         # StudioView, JobsView, GalleryView, SettingsView, AnalyzePanel
+├── docs/screenshots/         # capturas reais da UI geradas com Playwright
 ├── tests/                    # pytest (conftest, processor, vectorizer, fs, api, scheduler)
 ├── data/remove_bg.db         # SQLite local (gitignored)
 ├── run.sh / Executar_remove_bg.bat

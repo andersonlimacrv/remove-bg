@@ -128,6 +128,8 @@ def test_format_avatar_keep_format_jpg_rgba(tmp_path: Path):
 
 def test_rembg_model_status_detects_bria(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
+    # No Windows, pathlib.Path.home() usa USERPROFILE em vez de HOME.
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.delenv("U2NET_HOME", raising=False)
     assert rembg_model_status()["model_downloaded"] is False
     model = tmp_path / ".rembg" / "models" / "bria-rmbg" / "bria-rmbg.onnx"
